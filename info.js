@@ -135,6 +135,84 @@ if (typeof Office !== "undefined" && typeof Office.onReady === "function") {
     });
 }
 
+function showDraftConfirmModal(onConfirmReplace) {
+    const existing = document.getElementById("draft-confirm-overlay");
+    if (existing) existing.remove();
+
+    const overlay = document.createElement("div");
+    overlay.id = "draft-confirm-overlay";
+    overlay.style.cssText = `
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.35);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        z-index: 9999;
+        direction: rtl;
+    `;
+
+    const box = document.createElement("div");
+    box.style.cssText = `
+        background: #ffffff;
+        border-radius: 12px;
+        padding: 20px;
+        max-width: 340px;
+        width: 100%;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.18);
+        text-align: right;
+        font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+    `;
+
+    box.innerHTML = `
+        <h3 style="margin: 0 0 8px 0; font-size: 16px; color: #05335c;">כבר קיים מלל במייל הנוכחי</h3>
+        <p style="margin: 0 0 16px 0; font-size: 13.5px; color: #505050; line-height: 1.5;">
+            נראה שכבר כתבת משהו בטיוטה. להחליף את התוכן הקיים בטופס הבקשה, או לשמור על המייל כמו שהוא?
+        </p>
+        <div style="display: flex; gap: 10px; justify-content: flex-start;">
+            <button id="confirm-replace-btn" type="button" style="flex: 1; padding: 10px 12px; border: none; border-radius: 8px; background: #0078d4; color: #fff; font-weight: 600; cursor: pointer;">
+                החלף לטופס
+            </button>
+            <button id="cancel-replace-btn" type="button" style="flex: 1; padding: 10px 12px; border: 1px solid #d0d7de; border-radius: 8px; background: #f6f8fa; color: #323130; font-weight: 600; cursor: pointer;">
+                שמור על המייל
+            </button>
+        </div>
+    `;
+
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+
+    document.getElementById("cancel-replace-btn").addEventListener("click", () => {
+        overlay.remove();
+    });
+
+    document.getElementById("confirm-replace-btn").addEventListener("click", () => {
+        overlay.remove();
+        onConfirmReplace();
+    });
+}
+
+function injectIntoCurrentCompose(item, type, fullSubject, tableHtml) {
+    item.body.setAsync(
+        tableHtml,
+        { coercionType: Office.CoercionType.Html }, //
+        (result) => {
+            if (result && result.status === Office.AsyncResultStatus.Failed) {
+                alert("שגיאה בהזרקת הטופס למייל: " + (result.error ? result.error.message : "שגיאה לא ידועה"));
+                return;
+            }
+
+            if (item.subject && typeof item.subject.setAsync === "function") {
+                item.subject.setAsync(fullSubject);
+            }
+            if (item.to && typeof item.to.addAsync === "function") {
+                item.to.addAsync([{ emailAddress: "info@ofirsec.co.il", displayName: "OFIRSEC" }]);
+            }
+        }
+    );
+}
+
 function handleRequestClick(type) {
     if (typeof Office === "undefined" || !Office.context || !Office.context.mailbox) {
         alert("הפעולה זמינה רק מתוך Outlook.");
@@ -146,31 +224,31 @@ function handleRequestClick(type) {
     const tableHtml = generateCyberTable(type);
     const item = Office.context.mailbox.item;
 
-    // אם נמצאים במצב כתיבת מייל (Compose) ויש body.setAsync - מזריקים למייל הפתוח
+    // מצב כתיבה (Compose) - בודקים אם יש כבר טקסט במייל לפני החלפה
     if (item && item.body && typeof item.body.setAsync === "function") {
-        item.body.setAsync(
-            tableHtml,
-            { coercionType: Office.CoercionType.Html },
-            (result) => {
-                if (result && result.status === Office.AsyncResultStatus.Failed) {
-                    alert("שגיאה בהזרקת הטופס למייל: " + (result.error ? result.error.message : "שגיאה לא ידועה"));
-                    return;
-                }
+        if (typeof item.body.getAsync === "function") {
+            item.body.getAsync(Office.CoercionType.Text, (getResult) => { //
+                const existingText =
+                    getResult && getResult.status === Office.AsyncResultStatus.Succeeded && typeof getResult.value === "string"
+                        ? getResult.value.trim()
+                        : "";
 
-                // ניסיון לעדכן נושא ונמען אם זמינים במצב Compose
-                if (item.subject && typeof item.subject.setAsync === "function") {
-                    item.subject.setAsync(fullSubject);
+                if (existingText.length > 0) {
+                    showDraftConfirmModal(() => {
+                        injectIntoCurrentCompose(item, type, fullSubject, tableHtml);
+                    });
+                } else {
+                    injectIntoCurrentCompose(item, type, fullSubject, tableHtml);
                 }
-                if (item.to && typeof item.to.addAsync === "function") {
-                    item.to.addAsync([{ emailAddress: "info@ofirsec.co.il", displayName: "OFIRSEC" }]);
-                }
-            }
-        );
+            });
+        } else {
+            injectIntoCurrentCompose(item, type, fullSubject, tableHtml);
+        }
         return;
     }
 
-    // אחרת (למשל מתצוגת קריאה/תצוגה מקדימה) - פותחים מייל חדש
-    if (typeof Office.context.mailbox.displayNewMessageForm === "function") {
+    // תצוגת קריאה / תצוגה מקדימה - פתיחת חלון מייל חדש
+    if (typeof Office.context.mailbox.displayNewMessageForm === "function") { //
         Office.context.mailbox.displayNewMessageForm(
             {
                 toRecipients: ["info@ofirsec.co.il"],

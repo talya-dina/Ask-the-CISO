@@ -118,7 +118,7 @@ function renderButtons() {
         btn.type = "button";
         btn.className = "request-btn";
         btn.textContent = type.label;
-        btn.addEventListener("click", () => openNewEmail(type));
+        btn.addEventListener("click", () => handleRequestClick(type));
         list.appendChild(btn);
     });
 }
@@ -135,33 +135,58 @@ if (typeof Office !== "undefined" && typeof Office.onReady === "function") {
     });
 }
 
-function openNewEmail(type) {
+function handleRequestClick(type) {
     if (typeof Office === "undefined" || !Office.context || !Office.context.mailbox) {
         alert("הפעולה זמינה רק מתוך Outlook.");
-        return;
-    }
-
-    if (typeof Office.context.mailbox.displayNewMessageForm !== "function") {
-        alert("displayNewMessageForm אינה זמינה בהקשר הנוכחי של Outlook.");
         return;
     }
 
     const uniqueId = Date.now();
     const fullSubject = `OFIRSEC Security (ID: ${uniqueId}) - ${type.subject} [SEC-REQ]`;
     const tableHtml = generateCyberTable(type);
+    const item = Office.context.mailbox.item;
 
-    Office.context.mailbox.displayNewMessageForm(
-        {
-            toRecipients: ["info@ofirsec.co.il"],
-            subject: fullSubject,
-            htmlBody: tableHtml
-        },
-        (result) => {
-            if (result && result.status === Office.AsyncResultStatus.Failed) {
-                alert("שגיאה בפתיחת המייל: " + (result.error ? result.error.message : "שגיאה לא ידועה"));
+    // אם נמצאים במצב כתיבת מייל (Compose) ויש body.setAsync - מזריקים למייל הפתוח
+    if (item && item.body && typeof item.body.setAsync === "function") {
+        item.body.setAsync(
+            tableHtml,
+            { coercionType: Office.CoercionType.Html },
+            (result) => {
+                if (result && result.status === Office.AsyncResultStatus.Failed) {
+                    alert("שגיאה בהזרקת הטופס למייל: " + (result.error ? result.error.message : "שגיאה לא ידועה"));
+                    return;
+                }
+
+                // ניסיון לעדכן נושא ונמען אם זמינים במצב Compose
+                if (item.subject && typeof item.subject.setAsync === "function") {
+                    item.subject.setAsync(fullSubject);
+                }
+                if (item.to && typeof item.to.addAsync === "function") {
+                    item.to.addAsync([{ emailAddress: "info@ofirsec.co.il", displayName: "OFIRSEC" }]);
+                }
             }
-        }
-    );
+        );
+        return;
+    }
+
+    // אחרת (למשל מתצוגת קריאה/תצוגה מקדימה) - פותחים מייל חדש
+    if (typeof Office.context.mailbox.displayNewMessageForm === "function") {
+        Office.context.mailbox.displayNewMessageForm(
+            {
+                toRecipients: ["info@ofirsec.co.il"],
+                subject: fullSubject,
+                htmlBody: tableHtml
+            },
+            (result) => {
+                if (result && result.status === Office.AsyncResultStatus.Failed) {
+                    alert("שגיאה בפתיחת המייל: " + (result.error ? result.error.message : "שגיאה לא ידועה"));
+                }
+            }
+        );
+        return;
+    }
+
+    alert("הפעולה אינה נתמכת בהקשר הנוכחי של Outlook.");
 }
 
 function generateCyberTable(type) {

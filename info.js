@@ -196,7 +196,7 @@ function showDraftConfirmModal(onConfirmReplace) {
 function injectIntoCurrentCompose(item, type, fullSubject, tableHtml) {
     item.body.setAsync(
         tableHtml,
-        { coercionType: Office.CoercionType.Html }, //
+        { coercionType: Office.CoercionType.Html },
         (result) => {
             if (result && result.status === Office.AsyncResultStatus.Failed) {
                 alert("שגיאה בהזרקת הטופס למייל: " + (result.error ? result.error.message : "שגיאה לא ידועה"));
@@ -206,8 +206,23 @@ function injectIntoCurrentCompose(item, type, fullSubject, tableHtml) {
             if (item.subject && typeof item.subject.setAsync === "function") {
                 item.subject.setAsync(fullSubject);
             }
-            if (item.to && typeof item.to.addAsync === "function") {
-                item.to.addAsync([{ emailAddress: "info@ofirsec.co.il", displayName: "OFIRSEC" }]);
+
+            if (item.to && typeof item.to.getAsync === "function" && typeof item.to.addAsync === "function") {
+                const targetEmail = "info@ofirsec.co.il";
+                item.to.getAsync((toResult) => {
+                    const currentRecipients =
+                        toResult && toResult.status === Office.AsyncResultStatus.Succeeded && Array.isArray(toResult.value)
+                            ? toResult.value
+                            : [];
+
+                    const alreadyExists = currentRecipients.some(
+                        (r) => r && typeof r.emailAddress === "string" && r.emailAddress.toLowerCase() === targetEmail.toLowerCase()
+                    );
+
+                    if (!alreadyExists) {
+                        item.to.addAsync([{ emailAddress: targetEmail, displayName: "OFIRSEC" }]);
+                    }
+                });
             }
         }
     );
@@ -224,10 +239,9 @@ function handleRequestClick(type) {
     const tableHtml = generateCyberTable(type);
     const item = Office.context.mailbox.item;
 
-    // מצב כתיבה (Compose) - בודקים אם יש כבר טקסט במייל לפני החלפה
     if (item && item.body && typeof item.body.setAsync === "function") {
         if (typeof item.body.getAsync === "function") {
-            item.body.getAsync(Office.CoercionType.Text, (getResult) => { //
+            item.body.getAsync(Office.CoercionType.Text, (getResult) => {
                 const existingText =
                     getResult && getResult.status === Office.AsyncResultStatus.Succeeded && typeof getResult.value === "string"
                         ? getResult.value.trim()
@@ -247,8 +261,7 @@ function handleRequestClick(type) {
         return;
     }
 
-    // תצוגת קריאה / תצוגה מקדימה - פתיחת חלון מייל חדש
-    if (typeof Office.context.mailbox.displayNewMessageForm === "function") { //
+    if (typeof Office.context.mailbox.displayNewMessageForm === "function") {
         Office.context.mailbox.displayNewMessageForm(
             {
                 toRecipients: ["info@ofirsec.co.il"],
